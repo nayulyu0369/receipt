@@ -1,0 +1,1176 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <!-- 반응형 뷰포트 설정 -->
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta charset="UTF-8">
+  <title>파스텔 영수증 정리 웹 앱</title>
+  <!-- Tailwind CSS 불러오기 -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Tesseract.js (영수증 이미지 OCR 문자 인식) -->
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+  <!-- SheetJS / XLSX (엑셀 .xlsx 파일 내보내기) -->
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <!-- Inter 및 한국어 가독성 높은 폰트 -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+KR:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <script>
+    // 파스텔톤 컬러 팔레트 및 폰트 설정
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['"Noto Sans KR"', 'Inter', 'sans-serif'],
+          },
+          colors: {
+            pastel: {
+              bg: '#FAF8FC',
+              card: '#FFFFFF',
+              pink: '#FADADD',
+              pinkDark: '#F2A6B3',
+              lavender: '#E8E3FA',
+              lavenderDark: '#B8A8F0',
+              mint: '#DDF4EA',
+              mintDark: '#87D1B0',
+              peach: '#FFE8D8',
+              peachDark: '#F5BC93',
+              sky: '#E0F2FE',
+              skyDark: '#8AC6F2',
+              text: '#3B384A',
+              muted: '#87829B',
+              border: '#ECE7F3'
+            }
+          },
+          boxShadow: {
+            'soft': '0 10px 28px -10px rgba(184, 168, 240, 0.22)',
+            'card': '0 4px 16px -4px rgba(59, 56, 74, 0.06)'
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    /* 부드러운 파스텔 그라데이션 배경 및 애니메이션 */
+    body {
+      background: linear-gradient(135deg, #FBF6FA 0%, #F2EFFC 50%, #F1FAF6 100%);
+      color: #3B384A;
+      min-height: 100vh;
+    }
+
+    @keyframes slideUpFade {
+      0% {
+        opacity: 0;
+        transform: translateY(10px);
+      }
+      100% {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+
+    .toast-anim {
+      animation: slideUpFade 0.25s ease-out forwards;
+    }
+
+    /* 숫자 입력 스피너 숨김 */
+    input[type="number"]::-webkit-inner-spin-button,
+    input[type="number"]::-webkit-outer-spin-button {
+      -webkit-appearance: none;
+      margin: 0;
+    }
+  </style>
+</head>
+<body class="antialiased selection:bg-pastel-pink selection:text-pastel-text">
+  <!-- 전체 메인 래퍼 -->
+  <div class="w-full max-w-4xl mx-auto px-4 py-7 sm:py-10">
+    <!-- 헤더 섹션 -->
+    <header class="text-center mb-6 sm:mb-8">
+      <div class="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-pastel-peach/80 text-pastel-text text-xs sm:text-sm font-medium mb-2.5 border border-pastel-peachDark/30">
+        <span>🧾</span>
+        <span>식사·모임 영수증 기록 & 엑셀 정리</span>
+      </div>
+      <h1 class="text-2xl sm:text-3xl font-bold tracking-tight text-pastel-text">
+        파스텔 영수증 매니저
+      </h1>
+      <p class="text-xs sm:text-sm text-pastel-muted mt-1.5">
+        영수증 사진을 찍어 올리거나 직접 입력해 일시·장소·금액·동행자를 정리하고 엑셀로 내려받으세요.
+      </p>
+    </header>
+
+    <!-- 요약 통계 카드 영역 -->
+    <section class="grid grid-cols-1 sm:grid-cols-3 gap-3.5 sm:gap-4 mb-6">
+      <div class="bg-pastel-card/95 border border-pastel-border rounded-3xl p-4 shadow-soft">
+        <p class="text-xs text-pastel-muted font-medium">등록된 영수증</p>
+        <p id="totalCountText" class="text-xl sm:text-2xl font-bold text-pastel-text mt-1">0건</p>
+      </div>
+      <div class="bg-pastel-card/95 border border-pastel-border rounded-3xl p-4 shadow-soft">
+        <p class="text-xs text-pastel-muted font-medium">총 지출 금액</p>
+        <p id="totalAmountText" class="text-xl sm:text-2xl font-bold text-pastel-text mt-1">0원</p>
+      </div>
+      <div class="bg-pastel-card/95 border border-pastel-border rounded-3xl p-4 shadow-soft flex flex-col justify-between">
+        <p class="text-xs text-pastel-muted font-medium">엑셀 내보내기</p>
+        <button
+          id="exportExcelBtn"
+          type="button"
+          class="mt-2 w-full py-2 px-3.5 rounded-2xl bg-pastel-mint hover:bg-pastel-mintDark text-pastel-text hover:text-white font-semibold text-xs sm:text-sm transition cursor-pointer shadow-sm active:scale-95 flex items-center justify-center gap-1.5"
+        >
+          <span>📊</span>
+          <span>엑셀(.xlsx) 다운로드</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- 영수증 촬영/업로드 + 수기 입력 카드 -->
+    <section class="bg-pastel-card border border-pastel-border rounded-3xl p-4 sm:p-6 mb-7 shadow-soft">
+      <div class="flex items-center justify-between flex-wrap gap-2 mb-4">
+        <h2 class="text-base sm:text-lg font-bold text-pastel-text flex items-center gap-2">
+          <span class="w-2.5 h-2.5 rounded-full bg-pastel-lavenderDark"></span>
+          <span>영수증 등록</span>
+        </h2>
+        <span id="formModeBadge" class="px-3 py-1 rounded-full text-xs font-medium bg-pastel-lavender/70 text-pastel-text">
+          새 내역 추가
+        </span>
+      </div>
+
+      <!-- 사진 촬영 및 파일 업로드 구역 -->
+      <div class="mb-5 p-4 rounded-2xl bg-pastel-bg/90 border border-dashed border-pastel-lavenderDark/60">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <p class="text-xs sm:text-sm font-semibold text-pastel-text">
+              📷 영수증 사진 촬영 또는 이미지 업로드
+            </p>
+            <p class="text-xs text-pastel-muted mt-0.5">
+              사진을 선택하면 일시·장소·금액을 자동 추출하며, 언제든 직접 수정할 수 있습니다.
+            </p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2 shrink-0">
+            <!-- 모바일/카메라 촬영용 input -->
+            <label class="px-3.5 py-2 rounded-xl bg-pastel-pink hover:bg-pastel-pinkDark text-pastel-text hover:text-white text-xs sm:text-sm font-semibold transition cursor-pointer shadow-sm active:scale-95">
+              📸 사진 찍기
+              <input id="cameraInput" type="file" accept="image/*" capture="environment" class="hidden">
+            </label>
+            <!-- 갤러리/파일 선택용 input -->
+            <label class="px-3.5 py-2 rounded-xl bg-pastel-sky hover:bg-pastel-skyDark text-pastel-text hover:text-white text-xs sm:text-sm font-semibold transition cursor-pointer shadow-sm active:scale-95">
+              🖼️ 파일 올리기
+              <input id="fileInput" type="file" accept="image/*" class="hidden">
+            </label>
+          </div>
+        </div>
+
+        <!-- OCR 인식 진행 상태 -->
+        <div id="ocrStatusBox" class="hidden mt-3 p-3 rounded-xl bg-white border border-pastel-border">
+          <div class="flex items-center justify-between text-xs font-medium text-pastel-text mb-1.5">
+            <span id="ocrStatusText">영수증 글자를 읽는 중...</span>
+            <span id="ocrProgressPercent">0%</span>
+          </div>
+          <div class="w-full h-2 bg-pastel-bg rounded-full overflow-hidden">
+            <div id="ocrProgressBar" class="h-full bg-pastel-lavenderDark rounded-full transition-all duration-200" style="width: 0%;"></div>
+          </div>
+        </div>
+
+        <!-- 업로드된 이미지 미리보기 -->
+        <div id="imagePreviewWrapper" class="hidden mt-3 flex flex-col sm:flex-row items-start sm:items-center gap-3.5 bg-white p-3 rounded-2xl border border-pastel-border">
+          <img
+            id="receiptPreviewImg"
+            src=""
+            alt="업로드된 영수증 미리보기"
+            onerror="this.src='https://placehold.co/160x160/E8E3FA/3B384A?text=Receipt'"
+            class="w-24 h-24 object-cover rounded-xl border border-pastel-border shrink-0"
+          >
+          <div class="flex-1 min-w-0">
+            <p id="previewFileName" class="text-xs sm:text-sm font-semibold text-pastel-text truncate">영수증 이미지</p>
+            <p id="ocrHintText" class="text-xs text-pastel-muted mt-0.5">
+              추출된 값을 아래 입력란에서 확인하고 필요시 수정해 주세요.
+            </p>
+            <div class="flex flex-wrap gap-2 mt-2">
+              <button
+                id="reRunOcrBtn"
+                type="button"
+                class="px-2.5 py-1 rounded-lg bg-pastel-lavender/70 hover:bg-pastel-lavender text-xs font-medium text-pastel-text transition cursor-pointer"
+              >
+                🔄 다시 인식
+              </button>
+              <button
+                id="clearImageBtn"
+                type="button"
+                class="px-2.5 py-1 rounded-lg bg-pastel-pink/60 hover:bg-pastel-pink text-xs font-medium text-pastel-text transition cursor-pointer"
+              >
+                사진 지우기
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 일시, 장소, 금액, 동행자(누구랑 먹었는지) 입력 폼 -->
+      <form id="receiptForm" class="space-y-4">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <!-- 일시 입력 -->
+          <div>
+            <label for="dateTimeInput" class="block text-xs sm:text-sm font-semibold text-pastel-text mb-1.5">
+              🕒 일시 <span class="text-rose-500">*</span>
+            </label>
+            <input
+              id="dateTimeInput"
+              type="datetime-local"
+              required
+              class="w-full px-3.5 py-2.5 rounded-2xl bg-pastel-bg border border-pastel-border text-xs sm:text-sm text-pastel-text focus:outline-none focus:ring-2 focus:ring-pastel-lavenderDark focus:bg-white transition"
+            >
+          </div>
+
+          <!-- 장소 입력 -->
+          <div>
+            <label for="placeInput" class="block text-xs sm:text-sm font-semibold text-pastel-text mb-1.5">
+              📍 장소 (상호명) <span class="text-rose-500">*</span>
+            </label>
+            <input
+              id="placeInput"
+              type="text"
+              required
+              placeholder="예: 연남 파스타공방, 강남 카페라떼"
+              class="w-full px-3.5 py-2.5 rounded-2xl bg-pastel-bg border border-pastel-border text-xs sm:text-sm text-pastel-text placeholder-pastel-muted focus:outline-none focus:ring-2 focus:ring-pastel-lavenderDark focus:bg-white transition"
+            >
+          </div>
+
+          <!-- 금액 입력 -->
+          <div>
+            <label for="amountInput" class="block text-xs sm:text-sm font-semibold text-pastel-text mb-1.5">
+              💳 금액 (원) <span class="text-rose-500">*</span>
+            </label>
+            <input
+              id="amountInput"
+              type="number"
+              min="0"
+              step="1"
+              required
+              placeholder="예: 28000"
+              class="w-full px-3.5 py-2.5 rounded-2xl bg-pastel-bg border border-pastel-border text-xs sm:text-sm text-pastel-text placeholder-pastel-muted focus:outline-none focus:ring-2 focus:ring-pastel-lavenderDark focus:bg-white transition"
+            >
+          </div>
+
+          <!-- 누구랑 먹었는지 입력 -->
+          <div>
+            <label for="companionsInput" class="block text-xs sm:text-sm font-semibold text-pastel-text mb-1.5">
+              🍽️ 누구랑 먹었는지 (동행자)
+            </label>
+            <input
+              id="companionsInput"
+              type="text"
+              placeholder="예: 김민수, 이지은 또는 혼자"
+              class="w-full px-3.5 py-2.5 rounded-2xl bg-pastel-bg border border-pastel-border text-xs sm:text-sm text-pastel-text placeholder-pastel-muted focus:outline-none focus:ring-2 focus:ring-pastel-lavenderDark focus:bg-white transition"
+            >
+          </div>
+        </div>
+
+        <!-- 파스텔 카테고리 태그 & 메모 -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
+          <div>
+            <span class="block text-xs sm:text-sm font-semibold text-pastel-text mb-1.5">
+              🎨 파스텔 태그
+            </span>
+            <div id="tagPicker" class="flex flex-wrap items-center gap-2">
+              <button type="button" data-tag="lunch" class="tag-btn px-3 py-1.5 rounded-full text-xs font-semibold bg-pastel-peach border-2 border-pastel-text text-pastel-text transition cursor-pointer">
+                점심식사
+              </button>
+              <button type="button" data-tag="dinner" class="tag-btn px-3 py-1.5 rounded-full text-xs font-medium bg-pastel-lavender/80 border-2 border-transparent text-pastel-text hover:border-pastel-lavenderDark transition cursor-pointer">
+                저녁모임
+              </button>
+              <button type="button" data-tag="cafe" class="tag-btn px-3 py-1.5 rounded-full text-xs font-medium bg-pastel-pink/80 border-2 border-transparent text-pastel-text hover:border-pastel-pinkDark transition cursor-pointer">
+                카페·디저트
+              </button>
+              <button type="button" data-tag="etc" class="tag-btn px-3 py-1.5 rounded-full text-xs font-medium bg-pastel-mint/80 border-2 border-transparent text-pastel-text hover:border-pastel-mintDark transition cursor-pointer">
+                기타
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <label for="memoInput" class="block text-xs sm:text-sm font-semibold text-pastel-text mb-1.5">
+              📝 메모 (선택)
+            </label>
+            <input
+              id="memoInput"
+              type="text"
+              placeholder="메뉴나 특이사항 메모"
+              class="w-full px-3.5 py-2.5 rounded-2xl bg-pastel-bg border border-pastel-border text-xs sm:text-sm text-pastel-text placeholder-pastel-muted focus:outline-none focus:ring-2 focus:ring-pastel-lavenderDark focus:bg-white transition"
+            >
+          </div>
+        </div>
+
+        <!-- 폼 액션 버튼 -->
+        <div class="flex flex-col sm:flex-row items-center justify-end gap-2.5 pt-2">
+          <button
+            id="cancelEditBtn"
+            type="button"
+            class="hidden w-full sm:w-auto px-4 py-2.5 rounded-2xl bg-pastel-bg hover:bg-pastel-border text-pastel-muted hover:text-pastel-text text-xs sm:text-sm font-semibold transition cursor-pointer"
+          >
+            수정 취소
+          </button>
+          <button
+            id="resetFormBtn"
+            type="button"
+            class="w-full sm:w-auto px-4 py-2.5 rounded-2xl bg-pastel-bg hover:bg-pastel-border text-pastel-muted hover:text-pastel-text text-xs sm:text-sm font-semibold transition cursor-pointer"
+          >
+            입력 초기화
+          </button>
+          <button
+            id="submitReceiptBtn"
+            type="submit"
+            class="w-full sm:w-auto px-6 py-2.5 rounded-2xl bg-pastel-lavender hover:bg-pastel-lavenderDark text-pastel-text hover:text-white font-bold text-xs sm:text-sm transition cursor-pointer shadow-sm active:scale-95"
+          >
+            + 영수증 저장하기
+          </button>
+        </div>
+      </form>
+    </section>
+
+    <!-- 검색 및 필터 바 -->
+    <section class="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 mb-4 px-1">
+      <div class="relative flex-1">
+        <input
+          id="searchInput"
+          type="text"
+          placeholder="장소, 동행자, 메모로 검색..."
+          class="w-full px-4 py-2.5 rounded-2xl bg-white/90 border border-pastel-border text-xs sm:text-sm text-pastel-text placeholder-pastel-muted focus:outline-none focus:ring-2 focus:ring-pastel-lavenderDark transition"
+        >
+      </div>
+      <div class="flex items-center gap-2">
+        <select
+          id="tagFilterSelect"
+          aria-label="태그 필터"
+          class="px-3.5 py-2.5 rounded-2xl bg-white/90 border border-pastel-border text-xs sm:text-sm font-medium text-pastel-text focus:outline-none focus:ring-2 focus:ring-pastel-lavenderDark cursor-pointer"
+        >
+          <option value="all">전체 태그</option>
+          <option value="lunch">점심식사</option>
+          <option value="dinner">저녁모임</option>
+          <option value="cafe">카페·디저트</option>
+          <option value="etc">기타</option>
+        </select>
+        <button
+          id="clearAllBtn"
+          type="button"
+          class="px-3.5 py-2.5 rounded-2xl bg-white/80 hover:bg-pastel-pink/60 border border-pastel-border text-xs sm:text-sm font-medium text-pastel-muted hover:text-pastel-text transition cursor-pointer shrink-0"
+        >
+          전체 삭제
+        </button>
+      </div>
+    </section>
+
+    <!-- 정리된 영수증 목록 -->
+    <main>
+      <div id="receiptList" class="grid grid-cols-1 gap-3.5">
+        <!-- JavaScript로 영수증 카드 렌더링 -->
+      </div>
+
+      <!-- 빈 상태 화면 -->
+      <div id="emptyState" class="hidden text-center py-14 px-6 rounded-3xl bg-white/75 border border-dashed border-pastel-lavenderDark/60">
+        <div class="text-4xl mb-2.5">🧾</div>
+        <p class="text-sm sm:text-base font-semibold text-pastel-text">아직 정리된 영수증이 없어요.</p>
+        <p class="text-xs sm:text-sm text-pastel-muted mt-1">영수증 사진을 찍어 올리거나 위 양식에서 직접 추가해 보세요!</p>
+      </div>
+    </main>
+  </div>
+
+  <!-- 커스텀 토스트 메시지 컨테이너 -->
+  <div id="toastContainer" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+  <script>
+    /**
+     * 파스텔 영수증 매니저 스크립트
+     * - 영수증 이미지 촬영/업로드 & Tesseract.js OCR 자동 추출(일시, 장소, 금액)
+     * - 수기 입력 및 동행자('누구랑 먹었는지') 기록, 수정, 삭제, 검색, 필터링
+     * - localStorage 자동 저장 및 SheetJS(XLSX)를 통한 엑셀(.xlsx) 다운로드
+     */
+    (function () {
+      const STORAGE_KEY = 'pastel_receipts_v1';
+
+      const TAG_META = {
+        lunch: { label: '점심식사', badge: 'bg-pastel-peach text-pastel-text border-pastel-peachDark/40' },
+        dinner: { label: '저녁모임', badge: 'bg-pastel-lavender text-pastel-text border-pastel-lavenderDark/40' },
+        cafe: { label: '카페·디저트', badge: 'bg-pastel-pink text-pastel-text border-pastel-pinkDark/40' },
+        etc: { label: '기타', badge: 'bg-pastel-mint text-pastel-text border-pastel-mintDark/40' }
+      };
+
+      // 애플리케이션 상태
+      let receipts = [];
+      let selectedTag = 'lunch';
+      let editingId = null;
+      let currentImageDataUrl = '';
+      let currentImageName = '';
+
+      // DOM 참조
+      const totalCountText = document.getElementById('totalCountText');
+      const totalAmountText = document.getElementById('totalAmountText');
+      const exportExcelBtn = document.getElementById('exportExcelBtn');
+
+      const cameraInput = document.getElementById('cameraInput');
+      const fileInput = document.getElementById('fileInput');
+      const ocrStatusBox = document.getElementById('ocrStatusBox');
+      const ocrStatusText = document.getElementById('ocrStatusText');
+      const ocrProgressPercent = document.getElementById('ocrProgressPercent');
+      const ocrProgressBar = document.getElementById('ocrProgressBar');
+
+      const imagePreviewWrapper = document.getElementById('imagePreviewWrapper');
+      const receiptPreviewImg = document.getElementById('receiptPreviewImg');
+      const previewFileName = document.getElementById('previewFileName');
+      const ocrHintText = document.getElementById('ocrHintText');
+      const reRunOcrBtn = document.getElementById('reRunOcrBtn');
+      const clearImageBtn = document.getElementById('clearImageBtn');
+
+      const receiptForm = document.getElementById('receiptForm');
+      const formModeBadge = document.getElementById('formModeBadge');
+      const dateTimeInput = document.getElementById('dateTimeInput');
+      const placeInput = document.getElementById('placeInput');
+      const amountInput = document.getElementById('amountInput');
+      const companionsInput = document.getElementById('companionsInput');
+      const memoInput = document.getElementById('memoInput');
+      const tagButtons = document.querySelectorAll('.tag-btn');
+
+      const submitReceiptBtn = document.getElementById('submitReceiptBtn');
+      const cancelEditBtn = document.getElementById('cancelEditBtn');
+      const resetFormBtn = document.getElementById('resetFormBtn');
+
+      const searchInput = document.getElementById('searchInput');
+      const tagFilterSelect = document.getElementById('tagFilterSelect');
+      const clearAllBtn = document.getElementById('clearAllBtn');
+      const receiptList = document.getElementById('receiptList');
+      const emptyState = document.getElementById('emptyState');
+      const toastContainer = document.getElementById('toastContainer');
+
+      /**
+       * 안내 토스트 메시지를 출력합니다.
+       */
+      function showToast(message) {
+        const toast = document.createElement('div');
+        toast.className = 'toast-anim px-4 py-2.5 rounded-2xl bg-pastel-text text-white text-xs sm:text-sm font-medium shadow-lg';
+        toast.textContent = message;
+        toastContainer.appendChild(toast);
+
+        setTimeout(() => {
+          toast.style.opacity = '0';
+          toast.style.transform = 'translateY(6px)';
+          toast.style.transition = 'all 0.2s ease';
+          setTimeout(() => toast.remove(), 220);
+        }, 2300);
+      }
+
+      /**
+       * 현재 로컬 시간을 datetime-local 형식(YYYY-MM-DDTHH:mm)으로 반환합니다.
+       */
+      function getDefaultDateTimeLocal() {
+        const now = new Date();
+        const pad = (n) => String(n).padStart(2, '0');
+        return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}T${pad(now.getHours())}:${pad(now.getMinutes())}`;
+      }
+
+      /**
+       * 저장된 datetime-local 문자열을 읽기 쉬운 한국어 일시로 변환합니다.
+       */
+      function formatDateTimeKorean(dtStr) {
+        if (!dtStr) return '-';
+        const d = new Date(dtStr);
+        if (isNaN(d.getTime())) return dtStr;
+        return d.toLocaleString('ko-KR', {
+          year: 'numeric',
+          month: '2-digit',
+          day: '2-digit',
+          hour: '2-digit',
+          minute: '2-digit'
+        });
+      }
+
+      /**
+       * 숫자를 원화(₩ / 원) 형식으로 포맷합니다.
+       */
+      function formatKRW(amount) {
+        const num = Number(amount) || 0;
+        return `${num.toLocaleString('ko-KR')}원`;
+      }
+
+      /**
+       * localStorage에서 영수증 데이터를 불러옵니다.
+       */
+      function loadReceipts() {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed)) {
+              receipts = parsed;
+              return;
+            }
+          }
+          // 첫 방문 시 참고용 샘플 영수증 데이터
+          receipts = [
+            {
+              id: 'rec_sample_1',
+              dateTime: '2026-12-07T12:30',
+              place: '잠실 파스타키친',
+              amount: 34000,
+              companions: '김민수, 박서연',
+              tag: 'lunch',
+              memo: '봉골레 파스타, 마르게리타 피자',
+              imageDataUrl: '',
+              imageName: ''
+            },
+            {
+              id: 'rec_sample_2',
+              dateTime: '2026-12-06T15:10',
+              place: '구름 한 조각 카페',
+              amount: 13500,
+              companions: '이지은',
+              tag: 'cafe',
+              memo: '아이스 라떼 2잔, 크로플',
+              imageDataUrl: '',
+              imageName: ''
+            }
+          ];
+          saveReceipts();
+        } catch (err) {
+          console.error('영수증 불러오기 실패:', err);
+          receipts = [];
+          showToast('저장된 영수증 데이터를 불러오지 못했어요.');
+        }
+      }
+
+      /**
+       * 영수증 데이터를 localStorage에 저장합니다.
+       */
+      function saveReceipts() {
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(receipts));
+        } catch (err) {
+          console.error('영수증 저장 실패:', err);
+          // 이미지 용량이 큰 경우 이미지 제외하고 재시도
+          try {
+            const lightweight = receipts.map(({ imageDataUrl, ...rest }) => ({
+              ...rest,
+              imageDataUrl: ''
+            }));
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(lightweight));
+            showToast('사진 용량이 커서 텍스트 내역만 저장되었어요.');
+          } catch (innerErr) {
+            showToast('브라우저 저장 공간이 부족해요.');
+          }
+        }
+      }
+
+      /**
+       * 태그 선택 UI를 동기화합니다.
+       */
+      function setSelectedTag(tagKey) {
+        selectedTag = TAG_META[tagKey] ? tagKey : 'lunch';
+        tagButtons.forEach((btn) => {
+          const active = btn.dataset.tag === selectedTag;
+          if (active) {
+            btn.classList.remove('border-transparent', 'font-medium');
+            btn.classList.add('border-pastel-text', 'font-semibold');
+          } else {
+            btn.classList.remove('border-pastel-text', 'font-semibold');
+            btn.classList.add('border-transparent', 'font-medium');
+          }
+        });
+      }
+
+      /**
+       * 입력 폼 및 수정 상태를 초기화합니다.
+       */
+      function resetForm(keepDate = false) {
+        editingId = null;
+        formModeBadge.textContent = '새 내역 추가';
+        submitReceiptBtn.textContent = '+ 영수증 저장하기';
+        cancelEditBtn.classList.add('hidden');
+
+        if (!keepDate) {
+          dateTimeInput.value = getDefaultDateTimeLocal();
+        }
+        placeInput.value = '';
+        amountInput.value = '';
+        companionsInput.value = '';
+        memoInput.value = '';
+        setSelectedTag('lunch');
+
+        currentImageDataUrl = '';
+        currentImageName = '';
+        imagePreviewWrapper.classList.add('hidden');
+        receiptPreviewImg.src = '';
+        cameraInput.value = '';
+        fileInput.value = '';
+      }
+
+      /**
+       * 영수증 이미지를 미리보기로 표시하고 OCR 인식을 실행합니다.
+       */
+      function handleImageFile(file) {
+        if (!file) return;
+        if (!file.type.startsWith('image/')) {
+          showToast('이미지 파일만 선택해 주세요.');
+          return;
+        }
+
+        const reader = new FileReader();
+        reader.onload = (e) => {
+          const dataUrl = e.target.result;
+          currentImageDataUrl = dataUrl;
+          currentImageName = file.name || '영수증_사진.jpg';
+
+          receiptPreviewImg.src = dataUrl;
+          previewFileName.textContent = currentImageName;
+          imagePreviewWrapper.classList.remove('hidden');
+
+          runReceiptOCR(dataUrl);
+        };
+        reader.onerror = () => {
+          showToast('이미지를 읽는 중 오류가 발생했어요.');
+        };
+        reader.readAsDataURL(file);
+      }
+
+      /**
+       * OCR로 추출된 텍스트에서 일시, 장소, 금액 후보를 파싱합니다.
+       */
+      function parseReceiptText(rawText) {
+        const lines = rawText
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .filter(Boolean);
+
+        // 1. 금액 추출: '합계', '결제금액', '총액', '승인금액', '카드결제' 주변 숫자 또는 콤마 금액
+        let extractedAmount = null;
+        const amountKeywords = ['합계', '총액', '결제금액', '승인금액', '받을금액', '금액', 'total'];
+
+        for (const line of lines) {
+          const lower = line.toLowerCase();
+          if (amountKeywords.some((kw) => lower.includes(kw))) {
+            const matches = line.match(/\d{1,3}(?:,\d{3})+|\d{4,8}/g);
+            if (matches && matches.length > 0) {
+              const nums = matches.map((m) => Number(m.replace(/,/g, ''))).filter((n) => n >= 100 && n < 100000000);
+              if (nums.length > 0) {
+                extractedAmount = Math.max(...nums);
+                break;
+              }
+            }
+          }
+        }
+
+        // 키워드로 못 찾았을 경우 전체 텍스트에서 가장 큰 금액 후보 탐색
+        if (!extractedAmount) {
+          const allCommaNums = rawText.match(/\d{1,3}(?:,\d{3})+/g) || [];
+          const parsedNums = allCommaNums
+            .map((m) => Number(m.replace(/,/g, '')))
+            .filter((n) => n >= 500 && n < 10000000);
+          if (parsedNums.length > 0) {
+            extractedAmount = Math.max(...parsedNums);
+          }
+        }
+
+        // 2. 날짜/시간 추출 (YYYY-MM-DD, YYYY.MM.DD, YYYY/MM/DD + HH:mm)
+        let extractedDateTime = '';
+        const dateMatch = rawText.match(/(20\d{2})[.\-/년]\s*(\d{1,2})[.\-/월]\s*(\d{1,2})/);
+        if (dateMatch) {
+          const yyyy = dateMatch[1];
+          const mm = String(dateMatch[2]).padStart(2, '0');
+          const dd = String(dateMatch[3]).padStart(2, '0');
+          const timeMatch = rawText.match(/(\d{1,2})\s*[:시]\s*(\d{2})/);
+          const hh = timeMatch ? String(Math.min(23, Number(timeMatch[1]))).padStart(2, '0') : '12';
+          const min = timeMatch ? String(Math.min(59, Number(timeMatch[2]))).padStart(2, '0') : '00';
+          extractedDateTime = `${yyyy}-${mm}-${dd}T${hh}:${min}`;
+        }
+
+        // 3. 장소(상호명) 추정: 영수증 제목/주소/사업자번호 등을 제외한 상단 의미 있는 줄
+        const skipWords = ['영수증', '세금계산서', '사업자', '주소', '전화', 'tel', '대표', '승인', '일시', '합계', '부가세', '과세', '면세', '카드'];
+        let extractedPlace = '';
+        for (const line of lines.slice(0, 8)) {
+          const clean = line.replace(/[^가-힣a-zA-Z0-9\s&·\-()]/g, '').trim();
+          const lower = clean.toLowerCase();
+          if (clean.length >= 2 && clean.length <= 28 && !/^\d+$/.test(clean) && !skipWords.some((sw) => lower.includes(sw))) {
+            extractedPlace = clean;
+            break;
+          }
+        }
+
+        return {
+          dateTime: extractedDateTime,
+          place: extractedPlace,
+          amount: extractedAmount
+        };
+      }
+
+      /**
+       * Tesseract.js로 영수증 이미지 문자를 인식하고 입력 필드를 채웁니다.
+       */
+      async function runReceiptOCR(imageSource) {
+        if (!window.Tesseract || !imageSource) {
+          showToast('사진이 첨부되었어요. 내용을 직접 입력해 주세요.');
+          return;
+        }
+
+        ocrStatusBox.classList.remove('hidden');
+        ocrProgressBar.style.width = '5%';
+        ocrProgressPercent.textContent = '5%';
+        ocrStatusText.textContent = '영수증 문자 인식 엔진 준비 중...';
+
+        try {
+          const result = await window.Tesseract.recognize(imageSource, 'kor+eng', {
+            logger: (m) => {
+              if (m.status === 'recognizing text' && typeof m.progress === 'number') {
+                const pct = Math.min(100, Math.round(m.progress * 100));
+                ocrProgressBar.style.width = `${pct}%`;
+                ocrProgressPercent.textContent = `${pct}%`;
+                ocrStatusText.textContent = '일시·장소·금액을 추출하는 중...';
+              }
+            }
+          });
+
+          const rawText = (result && result.data && result.data.text) || '';
+          const parsed = parseReceiptText(rawText);
+
+          let filledCount = 0;
+          if (parsed.dateTime && !dateTimeInput.dataset.manual) {
+            dateTimeInput.value = parsed.dateTime;
+            filledCount++;
+          }
+          if (parsed.place && !placeInput.value.trim()) {
+            placeInput.value = parsed.place;
+            filledCount++;
+          }
+          if (parsed.amount && !amountInput.value.trim()) {
+            amountInput.value = String(parsed.amount);
+            filledCount++;
+          }
+
+          ocrProgressBar.style.width = '100%';
+          ocrProgressPercent.textContent = '100%';
+
+          if (filledCount > 0) {
+            ocrStatusText.textContent = '자동 추출 완료! 내용을 확인하고 동행자를 입력해 보세요.';
+            ocrHintText.textContent = '일부 항목이 자동 입력되었습니다. 틀린 부분이 있다면 바로 수정하세요.';
+            showToast('영수증 정보를 자동으로 채웠어요!');
+          } else {
+            ocrStatusText.textContent = '글자를 선명하게 읽지 못했어요. 직접 입력해 주세요.';
+            ocrHintText.textContent = '사진이 흐릿할 수 있으니 일시·장소·금액을 직접 입력해 주세요.';
+            showToast('직접 입력란에 내용을 채워주세요.');
+          }
+        } catch (err) {
+          console.error('OCR 오류:', err);
+          ocrStatusText.textContent = '자동 인식 중 문제가 발생했어요. 직접 입력해 주세요.';
+          showToast('자동 인식에 실패했지만 수기 입력으로 바로 저장할 수 있어요.');
+        } finally {
+          setTimeout(() => {
+            ocrStatusBox.classList.add('hidden');
+          }, 1800);
+        }
+      }
+
+      /**
+       * 영수증 폼 제출(신규 추가 또는 기존 수정)을 처리합니다.
+       */
+      function handleFormSubmit(e) {
+        e.preventDefault();
+
+        const dtVal = dateTimeInput.value.trim();
+        const placeVal = placeInput.value.trim();
+        const amountVal = Number(amountInput.value);
+        const companionsVal = companionsInput.value.trim() || '혼자';
+        const memoVal = memoInput.value.trim();
+
+        if (!dtVal) {
+          showToast('일시를 입력해 주세요.');
+          dateTimeInput.focus();
+          return;
+        }
+        if (!placeVal) {
+          showToast('장소(상호명)를 입력해 주세요.');
+          placeInput.focus();
+          return;
+        }
+        if (isNaN(amountVal) || amountVal < 0) {
+          showToast('올바른 금액을 입력해 주세요.');
+          amountInput.focus();
+          return;
+        }
+
+        if (editingId) {
+          // 기존 내역 수정
+          const idx = receipts.findIndex((item) => item.id === editingId);
+          if (idx !== -1) {
+            receipts[idx] = {
+              ...receipts[idx],
+              dateTime: dtVal,
+              place: placeVal,
+              amount: Math.round(amountVal),
+              companions: companionsVal,
+              tag: selectedTag,
+              memo: memoVal,
+              imageDataUrl: currentImageDataUrl,
+              imageName: currentImageName
+            };
+            saveReceipts();
+            render();
+            resetForm(true);
+            showToast('영수증 내역이 수정되었어요.');
+            return;
+          }
+        }
+
+        // 신규 내역 추가
+        const newReceipt = {
+          id: 'rec_' + Date.now().toString(36) + '_' + Math.random().toString(36).substring(2, 6),
+          dateTime: dtVal,
+          place: placeVal,
+          amount: Math.round(amountVal),
+          companions: companionsVal,
+          tag: selectedTag,
+          memo: memoVal,
+          imageDataUrl: currentImageDataUrl,
+          imageName: currentImageName
+        };
+
+        receipts.unshift(newReceipt);
+        saveReceipts();
+        render();
+        resetForm(true);
+        showToast('영수증이 정리 목록에 추가되었어요!');
+      }
+
+      /**
+       * 특정 영수증을 수정 모드로 불러옵니다.
+       */
+      function startEditReceipt(id) {
+        const target = receipts.find((item) => item.id === id);
+        if (!target) return;
+
+        editingId = target.id;
+        formModeBadge.textContent = '내역 수정 중';
+        submitReceiptBtn.textContent = '수정 내용 저장';
+        cancelEditBtn.classList.remove('hidden');
+
+        dateTimeInput.value = target.dateTime || getDefaultDateTimeLocal();
+        placeInput.value = target.place || '';
+        amountInput.value = String(target.amount ?? '');
+        companionsInput.value = target.companions || '';
+        memoInput.value = target.memo || '';
+        setSelectedTag(target.tag || 'lunch');
+
+        if (target.imageDataUrl) {
+          currentImageDataUrl = target.imageDataUrl;
+          currentImageName = target.imageName || '영수증_사진.jpg';
+          receiptPreviewImg.src = currentImageDataUrl;
+          previewFileName.textContent = currentImageName;
+          imagePreviewWrapper.classList.remove('hidden');
+        } else {
+          currentImageDataUrl = '';
+          currentImageName = '';
+          imagePreviewWrapper.classList.add('hidden');
+        }
+
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        showToast('수정할 내용을 바꾼 뒤 저장 버튼을 눌러주세요.');
+      }
+
+      /**
+       * 특정 영수증을 삭제합니다.
+       */
+      function deleteReceipt(id) {
+        const prevLen = receipts.length;
+        receipts = receipts.filter((item) => item.id !== id);
+        if (receipts.length !== prevLen) {
+          if (editingId === id) {
+            resetForm(true);
+          }
+          saveReceipts();
+          render();
+          showToast('영수증 내역이 삭제되었어요.');
+        }
+      }
+
+      /**
+       * 모든 영수증 내역을 비웁니다.
+       */
+      function clearAllReceipts() {
+        if (receipts.length === 0) {
+          showToast('삭제할 영수증이 없어요.');
+          return;
+        }
+        receipts = [];
+        editingId = null;
+        saveReceipts();
+        render();
+        resetForm(true);
+        showToast('모든 영수증 내역을 지웠어요.');
+      }
+
+      /**
+       * 검색어 및 태그 필터 조건에 맞는 영수증 목록을 반환합니다.
+       */
+      function getFilteredReceipts() {
+        const keyword = (searchInput.value || '').trim().toLowerCase();
+        const tagFilter = tagFilterSelect.value;
+
+        return receipts.filter((item) => {
+          const matchTag = tagFilter === 'all' || item.tag === tagFilter;
+          if (!matchTag) return false;
+
+          if (!keyword) return true;
+          const haystack = [
+            item.place,
+            item.companions,
+            item.memo,
+            item.dateTime,
+            TAG_META[item.tag]?.label || ''
+          ]
+            .join(' ')
+            .toLowerCase();
+
+          return haystack.includes(keyword);
+        });
+      }
+
+      /**
+       * 요약 통계 및 목록 UI를 렌더링합니다.
+       */
+      function render() {
+        const filtered = getFilteredReceipts();
+
+        // 전체 통계 업데이트
+        const totalCount = receipts.length;
+        const totalSum = receipts.reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
+        totalCountText.textContent = `${totalCount}건`;
+        totalAmountText.textContent = formatKRW(totalSum);
+
+        receiptList.innerHTML = '';
+
+        if (filtered.length === 0) {
+          emptyState.classList.remove('hidden');
+          return;
+        }
+
+        emptyState.classList.add('hidden');
+
+        filtered.forEach((item) => {
+          const tagInfo = TAG_META[item.tag] || TAG_META.etc;
+
+          const card = document.createElement('article');
+          card.className = 'bg-pastel-card/95 border border-pastel-border rounded-3xl p-4 sm:p-5 shadow-card hover:shadow-soft transition flex flex-col sm:flex-row sm:items-center justify-between gap-4';
+
+          // 좌측: 썸네일(있을 경우) + 핵심 정보
+          const leftWrap = document.createElement('div');
+          leftWrap.className = 'flex items-start gap-3.5 min-w-0 flex-1';
+
+          if (item.imageDataUrl) {
+            const thumb = document.createElement('img');
+            thumb.src = item.imageDataUrl;
+            thumb.alt = `${item.place} 영수증`;
+            thumb.onerror = function () {
+              this.src = 'https://placehold.co/120x120/E8E3FA/3B384A?text=Receipt';
+            };
+            thumb.className = 'w-16 h-16 sm:w-20 sm:h-20 rounded-2xl object-cover border border-pastel-border shrink-0';
+            leftWrap.appendChild(thumb);
+          }
+
+          const infoCol = document.createElement('div');
+          infoCol.className = 'min-w-0 flex-1';
+
+          const topLine = document.createElement('div');
+          topLine.className = 'flex flex-wrap items-center gap-2 mb-1';
+
+          const tagBadge = document.createElement('span');
+          tagBadge.className = `px-2.5 py-0.5 rounded-full text-xs font-semibold border ${tagInfo.badge}`;
+          tagBadge.textContent = tagInfo.label;
+
+          const dateSpan = document.createElement('span');
+          dateSpan.className = 'text-xs text-pastel-muted font-medium';
+          dateSpan.textContent = `🕒 ${formatDateTimeKorean(item.dateTime)}`;
+
+          topLine.appendChild(tagBadge);
+          topLine.appendChild(dateSpan);
+
+          const placeHeading = document.createElement('h3');
+          placeHeading.className = 'text-base sm:text-lg font-bold text-pastel-text break-words';
+          placeHeading.textContent = `📍 ${item.place}`;
+
+          const detailLine = document.createElement('p');
+          detailLine.className = 'text-xs sm:text-sm text-pastel-text/90 mt-1 break-words';
+          detailLine.textContent = `🍽️ 누구랑: ${item.companions || '혼자'}`;
+
+          infoCol.appendChild(topLine);
+          infoCol.appendChild(placeHeading);
+          infoCol.appendChild(detailLine);
+
+          if (item.memo) {
+            const memoP = document.createElement('p');
+            memoP.className = 'text-xs text-pastel-muted mt-1 break-words';
+            memoP.textContent = `📝 ${item.memo}`;
+            infoCol.appendChild(memoP);
+          }
+
+          leftWrap.appendChild(infoCol);
+
+          // 우측: 금액 + 수정/삭제 버튼
+          const rightWrap = document.createElement('div');
+          rightWrap.className = 'flex sm:flex-col items-center sm:items-end justify-between gap-2 pt-3 sm:pt-0 border-t sm:border-t-0 border-pastel-border shrink-0';
+
+          const amountEl = document.createElement('p');
+          amountEl.className = 'text-lg sm:text-xl font-bold text-pastel-text';
+          amountEl.textContent = formatKRW(item.amount);
+
+          const btnGroup = document.createElement('div');
+          btnGroup.className = 'flex items-center gap-1.5';
+
+          const editBtn = document.createElement('button');
+          editBtn.type = 'button';
+          editBtn.textContent = '수정';
+          editBtn.className = 'px-3 py-1.5 rounded-xl bg-pastel-sky/75 hover:bg-pastel-sky text-xs font-semibold text-pastel-text transition cursor-pointer';
+          editBtn.addEventListener('click', () => startEditReceipt(item.id));
+
+          const delBtn = document.createElement('button');
+          delBtn.type = 'button';
+          delBtn.textContent = '삭제';
+          delBtn.className = 'px-3 py-1.5 rounded-xl bg-pastel-pink/75 hover:bg-pastel-pink text-xs font-semibold text-pastel-text transition cursor-pointer';
+          delBtn.addEventListener('click', () => deleteReceipt(item.id));
+
+          btnGroup.appendChild(editBtn);
+          btnGroup.appendChild(delBtn);
+
+          rightWrap.appendChild(amountEl);
+          rightWrap.appendChild(btnGroup);
+
+          card.appendChild(leftWrap);
+          card.appendChild(rightWrap);
+          receiptList.appendChild(card);
+        });
+      }
+
+      /**
+       * 정리된 영수증 데이터를 엑셀(.xlsx) 파일로 생성해 다운로드합니다.
+       */
+      function exportToExcel() {
+        const dataToExport = getFilteredReceipts();
+        if (dataToExport.length === 0) {
+          showToast('엑셀로 내보낼 영수증 내역이 없어요.');
+          return;
+        }
+
+        if (!window.XLSX) {
+          showToast('엑셀 라이브러리를 불러오지 못했어요. 페이지를 새로고침해 주세요.');
+          return;
+        }
+
+        try {
+          const rows = dataToExport.map((item, idx) => ({
+            번호: idx + 1,
+            일시: formatDateTimeKorean(item.dateTime),
+            장소: item.place,
+            금액_원: Number(item.amount) || 0,
+            누구랑_먹었는지: item.companions || '혼자',
+            태그: TAG_META[item.tag]?.label || '기타',
+            메모: item.memo || '',
+            사진첨부: item.imageDataUrl ? (item.imageName || '첨부됨') : '없음'
+          }));
+
+          const totalSum = dataToExport.reduce((acc, cur) => acc + (Number(cur.amount) || 0), 0);
+          rows.push({
+            번호: '',
+            일시: '',
+            장소: '합계',
+            금액_원: totalSum,
+            누구랑_먹었는지: '',
+            태그: '',
+            메모: '',
+            사진첨부: ''
+          });
+
+          const worksheet = window.XLSX.utils.json_to_sheet(rows);
+          // 컬럼 너비 자동 조정
+          worksheet['!cols'] = [
+            { wch: 7 },
+            { wch: 22 },
+            { wch: 24 },
+            { wch: 15 },
+            { wch: 22 },
+            { wch: 14 },
+            { wch: 26 },
+            { wch: 18 }
+          ];
+
+          const workbook = window.XLSX.utils.book_new();
+          window.XLSX.utils.book_append_sheet(workbook, worksheet, '영수증_정리');
+
+          const todayStr = new Date().toISOString().slice(0, 10);
+          window.XLSX.writeFile(workbook, `영수증_정리_${todayStr}.xlsx`);
+          showToast('엑셀(.xlsx) 파일이 다운로드되었어요!');
+        } catch (err) {
+          console.error('엑셀 내보내기 실패:', err);
+          showToast('엑셀 파일을 만드는 중 오류가 발생했어요.');
+        }
+      }
+
+      // 이벤트 리스너 등록
+      cameraInput.addEventListener('change', (e) => {
+        const file = e.target.files && e.target.files[0];
+        handleImageFile(file);
+      });
+
+      fileInput.addEventListener('change', (e) => {
+        const file = e.target.files && e.target.files[0];
+        handleImageFile(file);
+      });
+
+      reRunOcrBtn.addEventListener('click', () => {
+        if (!currentImageDataUrl) {
+          showToast('먼저 영수증 사진을 선택해 주세요.');
+          return;
+        }
+        placeInput.value = '';
+        amountInput.value = '';
+        runReceiptOCR(currentImageDataUrl);
+      });
+
+      clearImageBtn.addEventListener('click', () => {
+        currentImageDataUrl = '';
+        currentImageName = '';
+        imagePreviewWrapper.classList.add('hidden');
+        receiptPreviewImg.src = '';
+        cameraInput.value = '';
+        fileInput.value = '';
+        showToast('첨부된 사진을 지웠어요.');
+      });
+
+      dateTimeInput.addEventListener('input', () => {
+        dateTimeInput.dataset.manual = 'true';
+      });
+
+      tagButtons.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          setSelectedTag(btn.dataset.tag || 'lunch');
+        });
+      });
+
+      receiptForm.addEventListener('submit', handleFormSubmit);
+
+      cancelEditBtn.addEventListener('click', () => {
+        resetForm(true);
+        showToast('수정을 취소했어요.');
+      });
+
+      resetFormBtn.addEventListener('click', () => {
+        resetForm(false);
+        delete dateTimeInput.dataset.manual;
+        showToast('입력란을 초기화했어요.');
+      });
+
+      searchInput.addEventListener('input', render);
+      tagFilterSelect.addEventListener('change', render);
+      clearAllBtn.addEventListener('click', clearAllReceipts);
+      exportExcelBtn.addEventListener('click', exportToExcel);
+
+      // 초기 세팅 및 렌더링
+      dateTimeInput.value = getDefaultDateTimeLocal();
+      setSelectedTag('lunch');
+      loadReceipts();
+      render();
+    })();
+  </script>
+</body>
+</html>
